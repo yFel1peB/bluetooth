@@ -3,7 +3,7 @@
 // As características essencialmente são propriedades de uma classe. A nossa classe aqui é o serviço.
 // Então as características podem representar qualquer coisa: um sensor, um motor, uma bateria...
 // Cada característica tem propriedades, que correspondem ao que a gente quer que essa característica realize (ler, escrever, notificar)
-// O callback essencialmente é o retorno do cliente para o sistema, pedindo uma ação, como por exemplo "ligue o led pra mim aí"
+// O callback essencialmente é uma reação a um pedido do servidor, como por exemplo "ligue o led pra mim aí"
 // Notify notifica o cliente sempre que algo muda (a não ser que tenha vindo de um callback, ou seja, que o cliente PEDIU pra mudar)
 // O Descriptor não viaja junto com os dados. Ele é meio que uma tag pra gente saber o que significa aquele dado, no notify.
 // Confusões: 
@@ -19,11 +19,21 @@
 #include <BLEUtils.h>
 #include <BLEServer.h>
 #include <BLE2902.h>
+#include <stdlib.h>
 
+// https://www.uuidgenerator.net/
+
+// Caracteristicazinhas BÁSICAS
 #define SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
 #define CARACTERISTICA1 "beb5483e-36e1-4688-b7f5-ea07361b26a8" // Essa Lê
 #define CARACTERISTICA2 "c5e5483e-36e1-4688-b7f5-ea07361b26a9" // Essa Escreve
 #define CARACTERISTICA3 "a3a5483e-36e1-4688-b7f5-ea07361b26a0" // Essa notifica 
+
+//Caracteristicazinhas pra parte do trabalho que pede índice
+#define CARACTERISTICA_PERGUNTA "50dd0a97-646a-496a-ad06-4731d96c473f" 
+#define CARACTERISTICA_RESPOSTA "b854c39b-f3d8-41b1-83a9-9990ac9f9cb9"
+
+
 
 
 int valorNotify = 0;
@@ -31,7 +41,7 @@ bool dispositivoConectado = false;
 
 float SensorTemperatura = 30.6;
 bool led = false;
-
+float historicoTemperatura[24];
 
 class MyServerCallbacks: public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) {
@@ -61,30 +71,36 @@ class MyCharacteristicCallbacks: public BLECharacteristicCallbacks {
             }
             Serial.println("\n-----------------");
 
-            // É aqui no callback que a lógica da porra toda funciona pra fazer o led apagar ou acender, por exemplo
-            if(value == "1")
+            if(uuid.equals(CARACTERISTICA2))
             {
-                if(!led)
+                if(value == "1")
                 {
-                    Serial.println("Atualizando valor:");
-                    led = true;
-                }
-                else Serial.println("O led já está ligado!:");
+                    if(!led)
+                    {
+                        Serial.println("Atualizando valor:");
+                        led = true;
+                    }
+                    else Serial.println("O led já está ligado!:");
 
+                }
+                else if (value == "0")
+                {
+                    if(led)
+                    {
+                        Serial.println("Atualizando valor:");
+                        led = false;
+                    }
+                    else Serial.println("O led já está desligado!");
+                }
+                else Serial.print("Erro: use '1' ou '0'.");
+
+                Serial.print("O estado atual do led é: "); Serial.println(led ? "LIGADO" : "DESLIGADO");
             }
-            else if (value == "0")
+            else if(uuid.equals(CARACTERISTICA_RESPOSTA))
             {
-                if(led)
-                {
-                    Serial.println("Atualizando valor:");
-                    led = false;
-                }
-                else Serial.println("O led já está desligado!");
+                //LÓGICA DO INDEX
+                
             }
-            else Serial.print("Erro: use '1' ou '0'.");
-
-            Serial.print("O estado atual do led é: "); Serial.println(led ? "LIGADO" : "DESLIGADO");
-
         }
     }
 };
@@ -93,6 +109,11 @@ class MyCharacteristicCallbacks: public BLECharacteristicCallbacks {
 void setup() {
     Serial.begin(9600);
     Serial.println("Iniciando Servidor BLE...");
+
+    for(int i = 0; i < 24; i++)
+    {
+        historicoTemperatura[i] = 20.0 + (rand() % 150) / 10;
+    }
 
     BLEDevice::init("Servidor_BLE_Felipe_Enzo");
 
@@ -138,6 +159,27 @@ void setup() {
     NotifyDescriptor->setValue("Esse aqui é o notificador chato.");
     carac3_Notif->addDescriptor(NotifyDescriptor);
 
+
+                            // CARACTERISTICA PERGUNTA
+    caracPergunta = pService->createCharacteristic(
+                                CARACTERISTICA_PERGUNTA,
+                                BLECharacteristic::PROPERTY_WRITE
+                            );
+    caracPergunta->setCallbacks(new MyCharacteristicCallbacks()); 
+
+    BLEDescriptor *QuestionDescriptor = new BLEDescriptor(BLEUUID((uint16_t)0x2901));
+    QuestionDescriptor->setValue("Escreve um indice (0-23)");
+    caracPergunta->addDescriptor(QuestionDescriptor);    
+
+
+                            //CARACTERISTICA RESPOSTA
+    caracResposta = pService->createCharacteristic(
+                                CARACTERISTICA_RESPOSTA,
+                                BLECharacteristic::PROPERTY_READ
+                            );
+    BLEDescriptor *RespostaDescriptor = new BLEDescriptor(BLEUUID((uint16_t)0x2901));
+    RespostaDescriptor->setValue("Leia o valor do indice pedido aqui");
+    caracResposta->addDescriptor(RespostaDescriptor);                        
 
 
     pService->start();
