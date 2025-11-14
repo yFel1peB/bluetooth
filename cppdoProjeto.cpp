@@ -4,8 +4,15 @@
 // Então as características podem representar qualquer coisa: um sensor, um motor, uma bateria...
 // Cada característica tem propriedades, que correspondem ao que a gente quer que essa característica realize (ler, escrever, notificar)
 // O callback essencialmente é o retorno do cliente para o sistema, pedindo uma ação, como por exemplo "ligue o led pra mim aí"
-// Notify notifica o cliente sempre que algo muda (ex: a luz acendou/apagou, a temperatura mudou)
-// O Descriptor não viaja junto com os dados. Ele é meio que uma tag pra gente saber o que significa aquele dado, no notify. Exemplo: descriptor: "A temperatura aumentou". O cliente recebe "31". "A temperatura aumentou!"
+// Notify notifica o cliente sempre que algo muda (a não ser que tenha vindo de um callback, ou seja, que o cliente PEDIU pra mudar)
+// O Descriptor não viaja junto com os dados. Ele é meio que uma tag pra gente saber o que significa aquele dado, no notify.
+// Confusões: 
+// CARACTERISTICA3->addDescriptor(new BLE2902()); e  BLEDescriptor *NotifyDescriptor = new BLEDescriptor(BLEUUID((uint16_t)0x2901));:
+// Esses aí de cima são um tipo de descritor. Basicamente o cliente vê um botão no app na CARACTERISTICA3 onde ele pode ligar/desligar o
+// fluxo que é notificado pra ele. Tipo, se tiver um loop que notifica um contador pra ele, ele pode decidir que quer parar de receber flood
+// E o NotifyDescriptor->setValue("Esse aqui é o notificador."); CARACTERISTICA3->addDescriptor(NotifyDescriptor);...
+// é o descritor de fato. Serve como documentação e pra facilitar a vida do dev do frontend. Na CARACTERISTA3, vai estar escrito
+// "Esse aqui é o notificador", e o dev vai entender "ah, então é essa a característica que tá me floodando mensagem, né?"
 
 #include <Arduino.h>
 #include <BLEDevice.h>
@@ -19,11 +26,11 @@
 #define CARACTERISTICA3 "a3a5483e-36e1-4688-b7f5-ea07361b26a0" // Essa notifica 
 
 
-valorNotify = 0;
-dispositivoConectado = false;
+int valorNotify = 0;
+bool dispositivoConectado = false;
 
 float SensorTemperatura = 30.6;
-bool led = true;
+bool led = false;
 
 
 class MyServerCallbacks: public BLEServerCallbacks {
@@ -48,18 +55,39 @@ class MyCharacteristicCallbacks: public BLECharacteristicCallbacks {
         Serial.println(uuid);
 
         if (value.length() > 0) {
-            Serial.print("Valor recebido: ");-
+            Serial.print("Valor recebido: ");
             for (int i = 0; i < value.length(); i++) {
                 Serial.print(value[i]);
             }
             Serial.println("\n-----------------");
 
             // É aqui no callback que a lógica da porra toda funciona pra fazer o led apagar ou acender, por exemplo
+            if(value == "1")
+            {
+                if(!led)
+                {
+                    Serial.println("Atualizando valor:");
+                    led = true;
+                }
+                else Serial.println("O led já está ligado!:");
+
+            }
+            else if (value == "0")
+            {
+                if(led)
+                {
+                    Serial.println("Atualizando valor:");
+                    led = false;
+                }
+                else Serial.println("O led já está desligado!");
+            }
+            else Serial.print("Erro: use '1' ou '0'.");
+
+            Serial.print("O estado atual do led é: "); Serial.println(led ? "LIGADO" : "DESLIGADO");
+
         }
     }
 };
-
-
 
 
 void setup() {
@@ -73,32 +101,49 @@ void setup() {
 
     BLEService *pService = pServer->createService(SERVICE_UUID);
 
-    CARACTERISTICA1 = pService->createCharacteristic(
+
+                            // CARACTERISTICA 1
+    carac1_Ler = pService->createCharacteristic(
                                 CARACTERISTICA1,
                                 BLECharacteristic::PROPERTY_READ 
                             );
-    CARACTERISTICA1->setValue("25.5"); 
+    carac1_Ler->setValue(String(SensorTemperatura).c_str());
+     
+    BLEDescriptor *ReadDescriptor = new BLEDescriptor(BLEUUID((uint16_t)0x2901));
+    ReadDescriptor->setValue("Esse daqui lê o valor da temperatura");
+    carac1_Ler->addDescriptor(ReadDescriptor);
 
-    CARACTERISTICA2 = pService->createCharacteristic(
+
+
+                            // CARACTERISTICA 2
+    carac2_Escrever = pService->createCharacteristic(
                                 CARACTERISTICA2,
                                 BLECharacteristic::PROPERTY_WRITE 
                              );
-    CARACTERISTICA2->setCallbacks(new MyCharacteristicCallbacks()); 
+    carac2_Escrever->setCallbacks(new MyCharacteristicCallbacks()); 
 
-    CARACTERISTICA3 = pService->createCharacteristic(
+    BLEDescriptor *WriteDescriptor = new BLEDescriptor(BLEUUID((uint16_t)0x2901));
+    WriteDescriptor->setValue("Esse daqui acende/apaga o led (0 ou 1).");
+    carac2_Escrever->addDescriptor(WriteDescriptor);
+
+    
+                             // CARACTERISTICA 3
+    carac3_Notif = pService->createCharacteristic(
                                 CARACTERISTICA3,
                                 BLECharacteristic::PROPERTY_NOTIFY
                             );
-    CARACTERISTICA3->addDescriptor(new BLE2902());
+    carac3_Notif->addDescriptor(new BLE2902()); // Esse camarada aqui é o nosso interruptor do fluxo. Então é um segundo descritor
 
     BLEDescriptor *NotifyDescriptor = new BLEDescriptor(BLEUUID((uint16_t)0x2901));
-    NotifyDescriptor->setValue("Valor que notifica");
-    CARACTERISTICA3->addDescriptor(NotifyDescriptor);
+    NotifyDescriptor->setValue("Esse aqui é o notificador chato.");
+    carac3_Notif->addDescriptor(NotifyDescriptor);
+
+
 
     pService->start();
 
-    BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
-    pAdvertising->addServiceUUID(SERVICE_A_UUID);
+    BLEAdvertising *pAdvertising = BLEDevice::getAdvertising(); // Aqui que ele começa a anunciar pra galera
+    pAdvertising->addServiceUUID(SERVICE_UUID);
     pAdvertising->setScanResponse(true);
     pAdvertising->setMinPreferred(0x06); 
     pAdvertising->setMinPreferred(0x12);
@@ -111,11 +156,17 @@ void loop() {
     {
         valorNotify++; 
         
-        CARACTERISTICA3->setValue((uint8_t*)&valorNotify, 4);
-        CARACTERISTICA3->notify();
+        carac3_Notif->setValue((uint8_t*)&valorNotify, 4);
+        carac3_Notif->notify();
         
         Serial.print("Notificando valor: ");
         Serial.println(valorNotify);
+
+        SensorTemperatura += 0.1;
+        if(SensorTemperatura >= 40.0) SensorTemperatura = 25.0;
+
+        carac1_Ler->setValue(String(SensorTemperatura).c_str());
+
     }
     
     delay(2000);
